@@ -1,0 +1,81 @@
+---
+title: "Femtobot limitations: what's missing for production"
+description: "Understand what Femtobot lacks before using it in production: no persistence, no security, no rate limiting, no observability, and no sandboxing."
+---
+
+Femtobot is an educational reference — it intentionally omits many features needed in production to keep the code simple and learnable. Its goal is to demonstrate the layered architecture of a conversational agent (Channel → MessageBus → AgentLoop → Tools/Memory) in the fewest possible lines, not to be deployed as a service.
+
+<Warning>
+  Do not deploy Femtobot in production or process sensitive data without adding authentication, persistent storage, security controls, rate limiting, and observability.
+</Warning>
+
+## Known limitations
+
+<AccordionGroup>
+  <Accordion title="No persistence">
+    Sessions are stored in a plain Python dictionary inside `SessionManager`. All conversation history is lost when the process exits. There is no file, database, or cache backend. Restarting Femtobot means every user starts a fresh session with no memory of previous interactions.
+  </Accordion>
+
+  <Accordion title="No security">
+    Femtobot has no authentication, no access control, and no sanitization or screening of user inputs or model outputs. Any user with access to the CLI can interact with the agent without restriction. Do not expose it to untrusted users or process personally identifiable or sensitive data.
+  </Accordion>
+
+  <Accordion title="No robustness">
+    Error handling is minimal: `AgentLoop._dispatch()` catches exceptions and returns them as plain error strings. There are no retries, no exponential backoff, no rate-limit handling, and no circuit breakers. A transient API failure or a rate-limited response will surface directly to the user.
+  </Accordion>
+
+  <Accordion title="No tool sandboxing">
+    Tools are executed directly in the same Python process with no isolation. There is no timeout, no resource limit, and no security policy around what a tool can access. A malicious or buggy tool could affect the host process.
+  </Accordion>
+
+  <Accordion title="No streaming">
+    Responses are not streamed. The agent waits for the complete LLM response before publishing it to the outbound queue, so users see nothing until the model finishes generating. For long responses this creates noticeable latency.
+  </Accordion>
+
+  <Accordion title="No observability">
+    There are no structured logs, metrics, distributed traces, or alerts. The only output is unstructured `print()` statements. There is no way to monitor response times, error rates, token usage, or tool invocation patterns without modifying the source code.
+  </Accordion>
+
+  <Accordion title="No model management">
+    There is no response caching, request batching, cost tracking, or model fallback. Every message results in one or more full API calls. If the selected model is unavailable, the request fails with no automatic fallback to an alternative.
+  </Accordion>
+
+  <Accordion title="Limited test coverage">
+    Unit tests cover `DateTimeTool`, `MessageBus`, `ToolRegistry`, and `SessionManager`. `AgentLoop`, `ContextBuilder`, and `Channel` have no unit tests. There are no integration tests or end-to-end tests.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## What nanobot adds
+
+The full nanobot project described in the [architecture post](https://blog.rafnixg.dev/nanobot-arquitectura-y-funcionamiento-del-agente-ia-ultra-ligero) includes features that Femtobot deliberately omits for simplicity:
+
+- Long-term memory with files, SQLite, Redis, and vector databases
+- Semantic retrieval using embeddings for context at scale
+- Prompt template management and versioning
+- Evaluation harness and benchmarking for prompt quality
+- Content moderation and security filters for inputs and outputs
+- Tool sandboxing with isolation and resource limits
+- Streaming responses from the model
+- Multi-model orchestration, fallback, and model mixing
+- Response caching, deduplication, and call batching
+- OpenTelemetry observability (metrics, logs, traces)
+- Advanced CI with type checking (mypy) and integration tests
+- Real channel integrations: Telegram, Discord, Webhooks/HTTP
+- Cost tracking and rate-limit management for LLM APIs
+
+---
+
+## Recommended before production
+
+If you want to evolve Femtobot toward a deployable system, address these concerns in order:
+
+1. Add authentication and access control before exposing any endpoint.
+2. Add persistent session storage — SQLite is the minimum viable option.
+3. Implement proper error handling, retries, and circuit breakers for external API calls.
+4. Add input and output sanitization to prevent prompt injection and data leakage.
+5. Sandbox tool execution with timeouts and resource limits.
+6. Add structured logging and metrics so you can monitor the system in production.
+7. Load test under realistic concurrency before going live.
+8. Review the full nanobot architecture post for a deeper treatment of each layer: [nanobot — arquitectura y funcionamiento del agente IA ultra ligero](https://blog.rafnixg.dev/nanobot-arquitectura-y-funcionamiento-del-agente-ia-ultra-ligero).

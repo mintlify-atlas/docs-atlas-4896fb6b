@@ -1,81 +1,135 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Femtobot quickstart: install, configure, and run it"
+description: "Learn how to install Femtobot, set your OpenRouter API key, and run your first conversational agent session in under five minutes."
 ---
 
-## Get started in three steps
+This page walks you through everything needed to run Femtobot end to end: cloning the repository, installing the single runtime dependency, configuring your OpenRouter API key, and starting an interactive session in your terminal.
 
-Get your documentation site running locally and make your first customization.
+<Info>
+  **Prerequisites**
 
-### Step 1: Set up your local environment
+  - Python 3.8 or later
+  - `pip` available on your `PATH`
+  - An OpenRouter API key — get one for free at [openrouter.ai/keys](https://openrouter.ai/keys)
+</Info>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Steps>
+  <Step title="Clone or download the repository">
+    Clone the Femtobot repository from GitHub and enter the project directory.
 
-### Step 2: Deploy your changes
+    ```bash
+    git clone https://github.com/rafnixg/femtobot.git
+    cd femtobot
+    ```
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+  <Step title="Install dependencies">
+    Install the single runtime dependency using pip.
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```bash
+    pip install -r requirements.txt
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    This installs `openai==2.14.0`, the OpenAI-compatible client that `OpenRouterProvider` uses to call models via OpenRouter.
+  </Step>
 
-### Step 3: Go live
+  <Step title="Set your OpenRouter API key">
+    Femtobot reads your API key from the `OPENROUTER_API_KEY` environment variable. Set it for your platform before running the agent.
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    <Tabs>
+      <Tab title="Linux / macOS">
+        **Export for the current session:**
+
+        ```bash
+        export OPENROUTER_API_KEY="sk-or-v1-..."
+        ```
+      </Tab>
+      <Tab title="Windows (PowerShell)">
+        **Set for the current session:**
+
+        ```powershell
+        $env:OPENROUTER_API_KEY = 'sk-or-v1-...'
+        ```
+
+        **Set persistently (requires starting a new session):**
+
+        ```powershell
+        setx OPENROUTER_API_KEY "sk-or-v1-..."
+        ```
+      </Tab>
+      <Tab title="Windows (CMD)">
+        **Set for the current session:**
+
+        ```cmd
+        set OPENROUTER_API_KEY=sk-or-v1-...
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Run the agent">
+    Start Femtobot from the project directory.
+
+    ```bash
+    python femtobot.py
+    ```
+
+    After the bootstrap sequence, you will see the welcome banner:
+
+    ```text
+    ╔══════════════════════════════════════╗
+    ║  🐈 femtobot — Demo Arquitectura    ║
+    ║  Escribe /stop para salir            ║
+    ╚══════════════════════════════════════╝
+    ```
+
+    The agent is now running. Type any message at the `Tú:` prompt to start a conversation. Enter `/stop` to exit.
+  </Step>
+
+  <Step title="Try your first message">
+    Ask for the current time to see the full tool-calling cycle in action — the LLM will invoke the `get_datetime` tool and return the result.
+
+    ```text
+    Tú: ¿Qué hora es?
+
+    🤖 femtobot: Fecha y hora actual: 2026-03-29 14:23:10
+    ```
+
+    The full cycle: your message → `MessageBus` → `AgentLoop` → LLM requests `get_datetime` tool → `ToolRegistry` executes it → result reinjected into LLM → final response published back to the `CLIChannel`.
+  </Step>
+</Steps>
+
+## Running tests
+
+Install pytest and run the test suite with:
+
+```bash
+pip install pytest
+pytest -q
+```
+
+The suite includes four tests covering the core components:
+
+- **`DateTimeTool`** — verifies the `get_datetime` tool returns a correctly formatted datetime string.
+- **`MessageBus`** — checks that inbound and outbound messages are enqueued and dequeued correctly.
+- **`ToolRegistry`** — confirms that tools can be registered and dispatched by name.
+- **`SessionManager`** — validates session creation, history storage, and retrieval by key.
+
+`AgentLoop`, `ContextBuilder`, and `Channel` do not have tests yet.
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Architecture overview" icon="diagram-project" href="/architecture/overview">
+    Explore the full layered design and how the seven components interact at runtime.
+  </Card>
+  <Card title="Adding tools" icon="wrench" href="/extending/adding-tools">
+    Implement the `Tool` abstract class to give the agent new capabilities.
+  </Card>
+  <Card title="Adding channels" icon="plug" href="/extending/adding-channels">
+    Wire in Telegram, HTTP, or any other transport by implementing the `Channel` interface.
+  </Card>
+  <Card title="Changing the LLM provider" icon="cloud" href="/extending/changing-llm-provider">
+    Swap `OpenRouterProvider` for Anthropic, OpenAI, or a local model by implementing `LLMProvider`.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

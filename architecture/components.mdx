@@ -1,0 +1,627 @@
+---
+title: "Femtobot class reference: all eight component layers"
+description: "Reference for every class in femtobot.py, grouped by layer: messages, MessageBus, tools, sessions, LLM provider, ContextBuilder, AgentLoop, and channels."
+---
+
+This page is a complete reference for every class and dataclass defined in `femtobot.py`. Components are grouped by the architectural layer they belong to. Each entry documents the exact field names, method signatures, and docstrings extracted from the source, so you can understand what each piece does and how to extend or replace it.
+
+---
+
+## Layer 1 — Messages
+
+Message dataclasses are the only data types that cross layer boundaries. `InboundMessage` flows from a channel into the bus; `OutboundMessage` flows from the agent back out through the bus to the channel.
+
+<AccordionGroup>
+  <Accordion title="InboundMessage">
+    A dataclass representing a message arriving from a user via any channel.
+
+    ```python
+    @dataclass
+    class InboundMessage:
+        """Mensaje que llega desde un canal (usuario → agente)."""
+        content: str
+        channel: str = "cli"
+        chat_id: str = "default"
+        session_key: str = "cli:default"
+    ```
+
+    **Fields**
+
+    <ParamField path="body.content" type="string" required>
+      The raw text of the user's message.
+    </ParamField>
+
+    <ParamField path="body.channel" type="string" default="cli">
+      Identifier for the originating channel (e.g. `"cli"`, `"telegram"`, `"discord"`).
+    </ParamField>
+
+    <ParamField path="body.chat_id" type="string" default="default">
+      Identifier for the specific chat or conversation within the channel.
+    </ParamField>
+
+    <ParamField path="body.session_key" type="string" default="cli:default">
+      Composite key used to look up the session in `SessionManager`. Conventionally formatted as `"{channel}:{chat_id}"`.
+    </ParamField>
+  </Accordion>
+
+  <Accordion title="OutboundMessage">
+    A dataclass representing a message the agent sends back to the user.
+
+    ```python
+    @dataclass
+    class OutboundMessage:
+        """Mensaje que sale hacia un canal (agente → usuario)."""
+        content: str
+        channel: str = "cli"
+        chat_id: str = "default"
+    ```
+
+    **Fields**
+
+    <ParamField path="body.content" type="string" required>
+      The agent's response text to display to the user.
+    </ParamField>
+
+    <ParamField path="body.channel" type="string" default="cli">
+      The channel the response should be routed to.
+    </ParamField>
+
+    <ParamField path="body.chat_id" type="string" default="default">
+      The specific chat within the channel to send the response to.
+    </ParamField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Layer 2 — MessageBus
+
+The `MessageBus` is the central routing hub. It owns two independent `asyncio.Queue` instances — one for inbound messages and one for outbound messages — and exposes four async methods that implement a clean producer/consumer pattern. Channels are producers of inbound messages and consumers of outbound messages; the `AgentLoop` is the consumer of inbound messages and the producer of outbound messages.
+
+<AccordionGroup>
+  <Accordion title="MessageBus">
+    ```python
+    class MessageBus:
+        """
+        Bus de mensajes central.
+
+        Patrón: productor/consumidor asíncrono.
+        - Los canales publican InboundMessages.
+        - El AgentLoop consume InboundMessages y publica OutboundMessages.
+        - Los canales consumen OutboundMessages para enviar al usuario.
+        """
+    ```
+
+    **Methods**
+
+    `async publish_inbound(msg: InboundMessage) -> None`
+
+    Canal → Bus. Enqueues a user message onto the inbound queue.
+
+    <ParamField path="body.msg" type="InboundMessage" required>
+      The inbound message to enqueue.
+    </ParamField>
+
+    ---
+
+    `async consume_inbound() -> InboundMessage`
+
+    Bus → AgentLoop. Dequeues and returns the next message to process. Suspends the caller until a message is available.
+
+    ---
+
+    `async publish_outbound(msg: OutboundMessage) -> None`
+
+    AgentLoop → Bus. Enqueues the agent's response onto the outbound queue.
+
+    <ParamField path="body.msg" type="OutboundMessage" required>
+      The outbound message to enqueue.
+    </ParamField>
+
+    ---
+
+    `async consume_outbound() -> OutboundMessage`
+
+    Bus → Canal. Dequeues and returns the next outbound message. Suspends the caller (typically a channel) until the agent publishes a response.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Layer 3 — Tools
+
+Tools are capabilities the LLM can invoke by name during the agent loop. Each tool is a class that inherits from the abstract `Tool` base and is registered in `ToolRegistry`. The LLM receives all tool definitions at call time and may request one or more by name in its response.
+
+<AccordionGroup>
+  <Accordion title="Tool (abstract base class)">
+    ```python
+    class Tool(ABC):
+        """Clase base para todas las tools (agent/tools/base.py)."""
+    ```
+
+    All concrete tools must implement three abstract properties and one abstract async method.
+
+    **Abstract properties**
+
+    `name -> str` — Unique name the LLM uses to reference the tool (e.g. `"get_datetime"`).
+
+    `description -> str` — Human-readable description the LLM uses to decide when to call the tool.
+
+    `parameters -> dict` — JSON Schema object describing the tool's input parameters.
+
+    **Abstract method**
+
+    `async execute(**kwargs) -> str` — Runs the tool's logic with the LLM-supplied arguments and returns a plain string result.
+
+    **Concrete method**
+
+    `to_anthropic_format() -> dict` — Returns a dict with `name`, `description`, and `input_schema` keys, matching the format expected by Anthropic-compatible APIs.
+
+    ```python
+    def to_anthropic_format(self) -> dict:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "input_schema": self.parameters,
+        }
+    ```
+  </Accordion>
+
+  <Accordion title="DateTimeTool">
+    The built-in example tool. Returns the current system date and time as a formatted string. It accepts no parameters, making it the simplest possible concrete `Tool` implementation.
+
+    ```python
+    class DateTimeTool(Tool):
+        """Tool de ejemplo: fecha y hora actual."""
+
+        @property
+        def name(self) -> str:
+            return "get_datetime"
+
+        @property
+        def description(self) -> str:
+            return "Obtiene la fecha y hora actual del sistema."
+
+        @property
+        def parameters(self) -> dict:
+            return {"type": "object", "properties": {}, "required": []}
+
+        async def execute(self) -> str:
+            now = datetime.datetime.now()
+            return f"Fecha y hora actual: {now.strftime('%Y-%m-%d %H:%M:%S')}"
+    ```
+
+    **Usage example**
+
+    When the user asks "¿Qué hora es?", the LLM calls `get_datetime` with no arguments. The tool returns a string such as `"Fecha y hora actual: 2026-05-03 14:23:10"`, which is appended to the message thread and passed back to the LLM to form a natural-language reply.
+  </Accordion>
+
+  <Accordion title="ToolRegistry">
+    Maintains a name-keyed dictionary of registered `Tool` instances and serves as the single point of contact for the `AgentLoop` when it needs tool definitions or wants to execute a call.
+
+    ```python
+    class ToolRegistry:
+        """
+        Registro de tools disponibles (agent/tools/registry.py).
+        El AgentLoop pide las definiciones al LLM y ejecuta las calls.
+        """
+    ```
+
+    **Methods**
+
+    `register(tool: Tool) -> None`
+
+    Adds a tool to the registry under `tool.name`. Logs a confirmation message to stdout.
+
+    <ParamField path="body.tool" type="Tool" required>
+      An instantiated concrete `Tool` subclass to register.
+    </ParamField>
+
+    ---
+
+    `get_definitions() -> list[dict]`
+
+    Returns a list of all registered tools in Anthropic format by calling `to_anthropic_format()` on each. This list is passed directly to `LLMProvider.chat()`.
+
+    ---
+
+    `async execute(name: str, arguments: dict) -> str`
+
+    Looks up the tool by name and calls `tool.execute(**arguments)`. Returns an error string if the tool name is not found.
+
+    <ParamField path="body.name" type="string" required>
+      The name of the tool to execute, as returned by the LLM.
+    </ParamField>
+
+    <ParamField path="body.arguments" type="object" required>
+      A dict of keyword arguments to pass to `tool.execute()`, as decoded from the LLM's tool call.
+    </ParamField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Layer 4 — Sessions
+
+Sessions store conversation history per `session_key` in memory. `Session` holds a list of role/content dicts in the format the LLM expects. `SessionManager` acts as an in-process registry, creating new sessions on demand and persisting updates back to its internal dictionary.
+
+<AccordionGroup>
+  <Accordion title="Session">
+    ```python
+    class Session:
+        """
+        Sesión de conversación.
+        Guarda el historial de mensajes en el formato que espera el LLM.
+        """
+
+        def __init__(self, key: str):
+            self.key = key
+            self.messages: list[dict] = []
+    ```
+
+    **Fields**
+
+    <ParamField path="body.key" type="string" required>
+      The session identifier (e.g. `"cli:default"`). Set at creation time and used by `SessionManager` as the lookup key.
+    </ParamField>
+
+    <ParamField path="body.messages" type="object[]">
+      Ordered list of role/content message dicts in Anthropic format (`{"role": "user"|"assistant", "content": "..."}`). Populated by `add_user()` and `add_assistant()`.
+    </ParamField>
+
+    **Methods**
+
+    `add_user(content: str) -> None` — Appends `{"role": "user", "content": content}` to the message list.
+
+    `add_assistant(content: str) -> None` — Appends `{"role": "assistant", "content": content}` to the message list.
+
+    `get_history(max_messages: int = 20) -> list[dict]` — Returns the last `max_messages` entries from the message list, providing a sliding context window for the LLM.
+  </Accordion>
+
+  <Accordion title="SessionManager">
+    ```python
+    class SessionManager:
+        """
+        Administra sesiones por clave (channel:chat_id).
+        En nanobot real esto persiste en disco.
+        """
+    ```
+
+    **Methods**
+
+    `get_or_create(key: str) -> Session`
+
+    Returns the existing `Session` for `key`, or creates and stores a new one if none exists.
+
+    <ParamField path="body.key" type="string" required>
+      The session key, typically `"{channel}:{chat_id}"` (e.g. `"cli:default"`).
+    </ParamField>
+
+    ---
+
+    `save(session: Session) -> None`
+
+    Writes the session back into the internal dictionary under `session.key`. In this demo, all state is in memory; a production implementation would serialize to disk, SQLite, or a remote store.
+
+    <ParamField path="body.session" type="Session" required>
+      The session object to persist.
+    </ParamField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Layer 5 — LLM
+
+The LLM layer normalizes all provider interactions behind a single abstract interface. The `AgentLoop` always works with `LLMResponse` objects and calls `LLMProvider.chat()` — it never references provider-specific clients or schemas directly.
+
+<AccordionGroup>
+  <Accordion title="LLMResponse">
+    A dataclass that represents a normalized response from any LLM provider.
+
+    ```python
+    @dataclass
+    class LLMResponse:
+        """Respuesta normalizada del LLM."""
+        content: str | None
+        tool_calls: list[dict]
+
+        @property
+        def has_tool_calls(self) -> bool:
+            """Indica si la respuesta incluye llamadas a tools."""
+            return len(self.tool_calls) > 0
+    ```
+
+    **Fields**
+
+    <ParamField path="body.content" type="string">
+      The final text response from the LLM. `None` when the model returns only tool calls and no accompanying text.
+    </ParamField>
+
+    <ParamField path="body.tool_calls" type="object[]">
+      List of tool call dicts, each containing `id`, `name`, and `input` keys. Empty list when the LLM produces a plain text response.
+    </ParamField>
+
+    **Property**
+
+    `has_tool_calls -> bool` — `True` if `tool_calls` is non-empty; used by `AgentLoop._run_agent_loop()` to decide whether to continue iterating.
+  </Accordion>
+
+  <Accordion title="LLMProvider (abstract base class)">
+    ```python
+    class LLMProvider(ABC):
+        """Interfaz base para proveedores de LLM (providers/base.py).
+
+        Define el método chat() que el AgentLoop usará para interactuar con el modelo.
+        Cada implementación concreta (OpenRouter, OpenAI, Anthropic) adaptará esta interfaz
+        a su API específica, pero el AgentLoop solo conoce esta abstracción.
+        """
+    ```
+
+    **Abstract method**
+
+    `async chat(messages, tools, system, max_tokens) -> LLMResponse`
+
+    Calls the underlying LLM with the full conversation context and returns a normalized `LLMResponse`.
+
+    <ParamField path="body.messages" type="object[]" required>
+      List of role/content message dicts representing the full conversation context, including history and the current user message.
+    </ParamField>
+
+    <ParamField path="body.tools" type="object[]" required>
+      List of tool definitions in Anthropic format, as returned by `ToolRegistry.get_definitions()`.
+    </ParamField>
+
+    <ParamField path="body.system" type="string" default='""'>
+      The system prompt string that defines the agent's identity and rules.
+    </ParamField>
+
+    <ParamField path="body.max_tokens" type="number" default="1024">
+      Maximum number of tokens the LLM may produce in its response.
+    </ParamField>
+  </Accordion>
+
+  <Accordion title="OpenRouterProvider">
+    Concrete `LLMProvider` that routes requests through [OpenRouter](https://openrouter.ai), which exposes an OpenAI-compatible API giving access to hundreds of models (Claude, GPT, Gemini, Llama, and more) under a single integration.
+
+    ```python
+    class OpenRouterProvider(LLMProvider):
+        def __init__(
+            self,
+            api_key: str,
+            model: str = "stepfun/step-3.5-flash:free",
+        ):
+            self.client = AsyncOpenAI(
+                api_key=api_key,
+                base_url="https://openrouter.ai/api/v1",
+            )
+            self.model = model
+    ```
+
+    **Constructor arguments**
+
+    <ParamField path="body.api_key" type="string" required>
+      Your OpenRouter API key (`OPENROUTER_API_KEY`). Obtain one at [openrouter.ai/keys](https://openrouter.ai/keys).
+    </ParamField>
+
+    <ParamField path="body.model" type="string" default='"stepfun/step-3.5-flash:free"'>
+      The model identifier to use. Any model available on OpenRouter is valid, for example `"anthropic/claude-sonnet-4-5"`, `"openai/gpt-4o"`, or `"meta-llama/llama-3.3-70b-instruct"`.
+    </ParamField>
+
+    **Implementation notes**
+
+    Internally, `OpenRouterProvider` converts the Anthropic-style tool schema (using `input_schema`) to the OpenAI function-calling format (using `parameters`) via `_tools_to_openai_format()`. The system prompt is prepended as a `{"role": "system"}` message, matching OpenAI API conventions. Tool call arguments are JSON-decoded from the response and normalized into the internal `{"id", "name", "input"}` dict shape before being returned in `LLMResponse`.
+
+    <Note>
+      The `AsyncOpenAI` client is pointed at `https://openrouter.ai/api/v1`, not the default OpenAI base URL. This is what makes OpenRouter's multi-model routing transparent to the rest of the codebase.
+    </Note>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Layer 6 — Context
+
+`ContextBuilder` assembles everything the LLM needs for a single call: a system prompt that defines the agent's identity and a message list that combines session history with the current user turn. It also provides helpers for appending tool call messages in the correct wire format during the agent loop.
+
+<AccordionGroup>
+  <Accordion title="ContextBuilder">
+    ```python
+    class ContextBuilder:
+        """
+        Construye el contexto completo para cada llamada al LLM.
+        El método build_messages() combina el historial de la sesión con el mensaje actual.
+        """
+    ```
+
+    **Methods**
+
+    `build_system_prompt() -> str`
+
+    Assembles a multi-section system prompt from four hardcoded blocks: agent identity (`AGENT_IDENTITY`), personality and values (`AGENT_SOUL`), tool instructions (`AGENT_TOOLS`), and the current date (`AGENT_DATE`). The blocks are joined with double newlines. In a production system this method would read from a template or configuration file.
+
+    ---
+
+    `build_messages(history: list[dict], current_message: str) -> list[dict]`
+
+    Combines the session history with the new user message into a single list suitable for passing to `LLMProvider.chat()`.
+
+    <ParamField path="body.history" type="object[]" required>
+      The list of prior role/content dicts from `Session.get_history()`.
+    </ParamField>
+
+    <ParamField path="body.current_message" type="string" required>
+      The raw text of the user's current message. Appended as `{"role": "user", "content": current_message}`.
+    </ParamField>
+
+    ---
+
+    `add_assistant_with_tool_calls(messages: list[dict], content: str | None, tool_calls: list[dict]) -> list[dict]`
+
+    Appends the assistant's response (including its requested tool calls) to the message thread in OpenAI/OpenRouter wire format. Each tool call is converted from the internal `{"id", "name", "input"}` shape to `{"id", "type": "function", "function": {"name", "arguments"}}`.
+
+    <ParamField path="body.messages" type="object[]" required>
+      The current message list to append to.
+    </ParamField>
+
+    <ParamField path="body.content" type="string">
+      Any text content the assistant produced alongside the tool calls. May be `None`.
+    </ParamField>
+
+    <ParamField path="body.tool_calls" type="object[]" required>
+      The list of tool calls from `LLMResponse.tool_calls`.
+    </ParamField>
+
+    ---
+
+    `add_tool_results(messages: list[dict], tool_calls: list[dict], results: list[str]) -> list[dict]`
+
+    Appends one `{"role": "tool"}` message per tool call result. In OpenAI format each result is a separate message keyed by `tool_call_id`, which the LLM uses to correlate results back to the original calls.
+
+    <ParamField path="body.messages" type="object[]" required>
+      The current message list to append results to.
+    </ParamField>
+
+    <ParamField path="body.tool_calls" type="object[]" required>
+      The list of tool calls whose results are being recorded.
+    </ParamField>
+
+    <ParamField path="body.results" type="string[]" required>
+      Ordered list of string results corresponding to each entry in `tool_calls`.
+    </ParamField>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Layer 7 — Agent
+
+`AgentLoop` is the core of Femtobot. It owns the main processing loop, dispatches messages concurrently, orchestrates the session/context/LLM/tools pipeline, and enforces the iteration cap.
+
+<AccordionGroup>
+  <Accordion title="AgentLoop">
+    ```python
+    class AgentLoop:
+        """
+        Bucle principal del agente.
+
+        Flujo por cada mensaje:
+        1. Recibe InboundMessage del bus
+        2. Carga historial de la sesión
+        3. Construye contexto (system prompt + historial + mensaje)
+        4. Llama al LLM → si hay tool calls, las ejecuta y repite
+        5. Cuando el LLM responde con texto, guarda y publica respuesta
+        """
+    ```
+
+    **Constructor arguments**
+
+    <ParamField path="body.bus" type="MessageBus" required>
+      The central message bus used to consume inbound messages and publish outbound responses.
+    </ParamField>
+
+    <ParamField path="body.provider" type="LLMProvider" required>
+      The LLM provider implementation to use for all model calls.
+    </ParamField>
+
+    <ParamField path="body.tools" type="ToolRegistry" required>
+      The tool registry containing all available tools.
+    </ParamField>
+
+    <ParamField path="body.sessions" type="SessionManager" required>
+      The session manager for loading and saving conversation history.
+    </ParamField>
+
+    <ParamField path="body.context" type="ContextBuilder" required>
+      The context builder for assembling system prompts and message lists.
+    </ParamField>
+
+    <ParamField path="body.max_iterations" type="number" default="10">
+      Maximum number of LLM ↔ tool iterations per message before the agent returns a fallback error string. The real `nanobot` uses `40`.
+    </ParamField>
+
+    **Methods**
+
+    `async run() -> None`
+
+    The main entry point. Sets `_running = True` and loops, calling `bus.consume_inbound()` with a one-second timeout. Each received message is dispatched as a `asyncio.create_task(self._dispatch(msg))`. The `/stop` command sets `_running = False` and breaks the loop after publishing a farewell message.
+
+    ---
+
+    `async _dispatch(msg: InboundMessage) -> None`
+
+    Wraps `_process_message()` in a try/except. On success, publishes the returned `OutboundMessage` to the bus. On any exception, publishes an error message string instead, preventing unhandled errors from silently dropping messages.
+
+    ---
+
+    `async _process_message(msg: InboundMessage) -> OutboundMessage`
+
+    Orchestrates the full pipeline: load session → build context messages → run agent loop → save session → return `OutboundMessage`.
+
+    ---
+
+    `async _run_agent_loop(messages: list[dict]) -> str`
+
+    Iterates up to `max_iterations` times. Each iteration calls `provider.chat()`. If the response has tool calls, they are executed and their results appended to the thread before the next iteration. When the LLM responds with text and no tool calls, that text is returned as the final answer. If the iteration cap is reached, returns `"Alcancé el límite de iteraciones sin respuesta final."`.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Layer 8 — Channel
+
+Channels are the outermost layer of Femtobot. They translate between the raw I/O of a specific platform (stdin/stdout for CLI, HTTP for webhooks, bot APIs for Telegram or Discord) and the `InboundMessage`/`OutboundMessage` types that the `MessageBus` understands. The `AgentLoop` never references any channel directly.
+
+<AccordionGroup>
+  <Accordion title="Channel (abstract base class)">
+    ```python
+    class Channel(ABC):
+        """Interfaz base para canales de comunicación (channels/base.py).
+        El AgentLoop es agnóstico al canal: solo interactúa con el MessageBus.
+        """
+
+        @abstractmethod
+        async def run(self) -> None:
+            """Bucle principal del canal para manejar entrada/salida."""
+            ...
+    ```
+
+    All channel implementations must provide a `run()` coroutine that reads input from the channel's source, publishes `InboundMessage` objects to the bus, awaits `OutboundMessage` objects from the bus, and writes those responses back to the channel's output. The `run()` coroutine is started alongside `AgentLoop.run()` via `asyncio.gather()`.
+  </Accordion>
+
+  <Accordion title="CLIChannel">
+    The built-in channel implementation. Reads user input from `stdin` and writes agent responses to `stdout`, bridging the blocking `input()` call into the asyncio event loop using `run_in_executor`.
+
+    ```python
+    class CLIChannel(Channel):
+        """Canal de línea de comandos (CLI).
+        Lee input del usuario desde stdin y publica mensajes en el bus.
+        Escucha respuestas del bus y las imprime en stdout.
+        Es un canal síncrono adaptado a asyncio usando run_in_executor
+        para no bloquear el bucle del agente.
+        """
+
+        def __init__(self, bus: MessageBus):
+            self.bus = bus
+    ```
+
+    **Constructor arguments**
+
+    <ParamField path="body.bus" type="MessageBus" required>
+      The message bus instance shared with `AgentLoop`.
+    </ParamField>
+
+    **Method: `async run() -> None`**
+
+    Prints a welcome banner, then enters an infinite loop:
+
+    1. Awaits `loop.run_in_executor(None, input, "Tú: ")` to read a line from stdin without blocking the event loop.
+    2. Publishes an `InboundMessage(content=user_input, channel="cli", chat_id="default", session_key="cli:default")` to the bus.
+    3. Awaits `bus.consume_outbound()` and prints the response as `🤖 femtobot: {response.content}`.
+    4. Breaks the loop if the user typed `/stop`.
+
+    <Tip>
+      To add a new channel (e.g. Telegram), create a class that inherits `Channel`, inject the shared `MessageBus`, and implement `run()`. No changes to `AgentLoop` or any other layer are needed.
+    </Tip>
+  </Accordion>
+</AccordionGroup>

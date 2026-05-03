@@ -1,0 +1,76 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "Femtobot",
+  "projectDescription": "An educational Python demo of a layered conversational agent architecture with async message bus, LLM tool calling, and session management.",
+  "theme": "luma",
+  "primaryColor": "#6373fb",
+  "lightColor": "#0f1023",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "architecture/overview",
+              "architecture/message-flow",
+              "architecture/components"
+            ]
+          },
+          {
+            "group": "Extending Femtobot",
+            "pages": [
+              "extending/adding-tools",
+              "extending/adding-channels",
+              "extending/changing-llm-provider"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/api",
+              "reference/configuration",
+              "reference/limitations"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Async message bus (asyncio.Queue) decoupling channels from the agent loop",
+    "LLM tool calling loop with configurable iteration limit",
+    "In-memory session management with per-session conversation history",
+    "Pluggable LLM provider interface (OpenRouter/OpenAI-compatible)",
+    "Abstract Channel interface for adding new input/output sources (CLI, Telegram, etc.)",
+    "Tool registry for registering and executing LLM-invokable functions",
+    "ContextBuilder for assembling system prompt and message history per LLM call"
+  ],
+  "publicApiSurface": [
+    "InboundMessage",
+    "OutboundMessage",
+    "MessageBus",
+    "Tool (ABC)",
+    "DateTimeTool",
+    "ToolRegistry",
+    "Session",
+    "SessionManager",
+    "LLMResponse",
+    "LLMProvider (ABC)",
+    "OpenRouterProvider",
+    "ContextBuilder",
+    "AgentLoop",
+    "Channel (ABC)",
+    "CLIChannel",
+    "main()"
+  ]
+}

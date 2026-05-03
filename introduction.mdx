@@ -1,0 +1,73 @@
+---
+title: "What is Femtobot? Conversational agent architecture"
+description: "Femtobot is a minimal Python reference for building conversational agents. Learn the layered design, key components, and what makes it useful for prototyping."
+---
+
+Femtobot is an educational, approximately 300-line Python demo of a layered conversational agent architecture, inspired by the "nanobot" project. It is not a library or framework — it is a single self-contained file (`femtobot.py`) that shows how to organize a working conversational agent in clean, decoupled layers. The goal is to serve as a legible starting point for experimenting with async message routing, LLM tool calling, and session management, without the complexity of a production system.
+
+## What Femtobot demonstrates
+
+Femtobot is organized around seven components that each correspond to a distinct architectural concern.
+
+<CardGroup cols={2}>
+  <Card title="Channel" icon="terminal">
+    The I/O boundary. `CLIChannel` reads from stdin and writes to stdout. The abstract `Channel` interface makes it straightforward to replace with Telegram, HTTP, or any other transport.
+  </Card>
+  <Card title="MessageBus" icon="arrow-right-arrow-left">
+    A central async queue (`asyncio.Queue`) that decouples channels from the agent. Channels publish `InboundMessage` objects; the agent loop consumes them and publishes `OutboundMessage` objects back.
+  </Card>
+  <Card title="AgentLoop" icon="rotate">
+    The core orchestrator. It loads the session, builds context, calls the LLM, executes any tool calls, reinjests results, and saves the updated session — looping until the LLM returns a text response.
+  </Card>
+  <Card title="ContextBuilder" icon="list">
+    Assembles the system prompt and the message list for each LLM call. It combines a fixed identity/soul prompt, the current date, tool instructions, and the session history.
+  </Card>
+  <Card title="ToolRegistry" icon="wrench">
+    Registers callable tools and translates their definitions between the internal Anthropic schema and the OpenAI/OpenRouter format. Dispatches tool calls from the LLM to the correct `Tool` implementation.
+  </Card>
+  <Card title="SessionManager" icon="clock-rotate-left">
+    Stores per-session conversation history in memory, keyed by `channel:chat_id`. Provides `get_or_create` and `save` so the `AgentLoop` can maintain multi-turn context.
+  </Card>
+  <Card title="LLMProvider / OpenRouterProvider" icon="cloud">
+    An abstract `LLMProvider` interface with a single concrete implementation, `OpenRouterProvider`, which uses the OpenAI-compatible client to call models via OpenRouter. Swap the provider without touching the rest of the system.
+  </Card>
+</CardGroup>
+
+## Project structure
+
+The entire implementation lives in one file, with a small test suite alongside it.
+
+```bash
+femtobot/
+├── femtobot.py          # All components in a single file (~300 lines)
+├── requirements.txt     # Single runtime dependency: openai==2.14.0
+├── tests/
+│   └── test_femtobot.py # Unit tests (pytest)
+└── .github/
+    └── workflows/
+        └── build-doc.yml  # CI: generates and publishes docs to GitHub Pages
+```
+
+## Design principles
+
+- **Async decoupling.** All inter-component communication flows through `asyncio.Queue`. Channels and the agent loop never call each other directly, which makes each layer independently testable and replaceable.
+- **LLM tool calling.** The `AgentLoop` runs a tight loop — call the LLM, check for tool calls, execute them, reinject results — until the model produces a plain text response. This pattern works with any model that supports the OpenAI tool-calling interface.
+- **Modular layers.** Every component is defined behind an abstract base class (`Channel`, `LLMProvider`, `Tool`). Replacing any layer — the transport, the model provider, or a tool — requires implementing one interface, not touching the rest of the codebase.
+
+## What Femtobot is NOT
+
+<Note>
+  Femtobot is intentionally minimal. Read this section before building anything beyond a local prototype.
+</Note>
+
+- **Not a framework or library.** There is no package to install. Copy and modify `femtobot.py` directly.
+- **Not production-ready.** It has not been tested for load, high concurrency, or distributed deployment.
+- **No persistence.** Sessions are stored in memory only. Restarting the process loses all conversation history.
+- **No authentication or access control.** There is no user identity, no token validation, and no rate limiting.
+- **No sandboxing.** Tools execute with the same permissions as the process. External calls are unrestricted.
+
+## Compared to nanobot
+
+Femtobot is directly inspired by the architecture described in the post ["nanobot — arquitectura y funcionamiento del agente IA ultra ligero"](https://blog.rafnixg.dev/nanobot-arquitectura-y-funcionamiento-del-agente-ia-ultra-ligero). The goal was to preserve the core layered design — channel, bus, agent loop, tools, sessions, LLM provider — while stripping away everything that would make the code harder to read in a single sitting.
+
+Features intentionally omitted from Femtobot relative to nanobot include: long-term memory with embeddings and vector databases, prompt template versioning, automated evaluation and A/B testing, content moderation and input sanitization, tool sandboxing, streaming responses, multi-model orchestration with fallback, response caching, structured logging and OpenTelemetry tracing, and real channel integrations (Telegram, Discord, webhooks). These are all viable extensions — the architecture is designed to accommodate them — but none are present in the base demo.

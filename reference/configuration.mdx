@@ -1,0 +1,91 @@
+---
+title: "Femtobot configuration: env vars and constructor args"
+description: "All configuration options for Femtobot: environment variables, model selection, agent loop parameters, and context builder settings."
+---
+
+Femtobot is configured through environment variables and constructor arguments — there is no config file. All runtime options are set by editing the `main()` function in `femtobot.py` or by passing values when instantiating components directly.
+
+<Note>
+  Femtobot has no config file. All configuration is done by modifying constructor arguments in the `main()` function in `femtobot.py`.
+</Note>
+
+## Environment variables
+
+The only required environment variable is your OpenRouter API key. Femtobot reads it at startup and exits immediately if it is not set.
+
+| Variable | Required | Description |
+|---|---|---|
+| `OPENROUTER_API_KEY` | Yes | Your OpenRouter API key. Get one at [openrouter.ai/keys](https://openrouter.ai/keys). |
+
+Set the variable before running Femtobot:
+
+```bash
+export OPENROUTER_API_KEY="sk-or-v1-..."
+python femtobot.py
+```
+
+---
+
+## OpenRouterProvider options
+
+`OpenRouterProvider` accepts two constructor arguments.
+
+<ParamField body="api_key" type="string" required>
+  Your OpenRouter API key. Retrieved from the `OPENROUTER_API_KEY` environment variable in `main()`.
+</ParamField>
+
+<ParamField body="model" type="string" default='"stepfun/step-3.5-flash:free"'>
+  Model identifier. Any model available on OpenRouter works. The default is a free-tier model suitable for demos. Change this to use a more capable model for production-like testing.
+</ParamField>
+
+The `main()` function comments list several tested alternatives:
+
+```python
+# Available models (any OpenRouter model works):
+provider = OpenRouterProvider(
+    api_key=api_key,
+    model="anthropic/claude-sonnet-4-5",   # Recommended for complex reasoning
+    # model="openai/gpt-4o",
+    # model="google/gemini-2.0-flash-001",
+    # model="meta-llama/llama-3.3-70b-instruct",
+    # model="stepfun/step-3.5-flash:free",  # Default (free tier)
+)
+```
+
+---
+
+## AgentLoop options
+
+`AgentLoop` accepts one tunable parameter in addition to its required dependencies.
+
+<ParamField body="max_iterations" type="int" default="10">
+  Maximum number of LLM ↔ tool call iterations per message. When the limit is reached without a plain-text response, the agent returns `"Alcancé el límite de iteraciones sin respuesta final."` The full nanobot project uses 40.
+</ParamField>
+
+Example with a higher limit:
+
+```python
+agent = AgentLoop(
+    bus=bus,
+    provider=provider,
+    tools=tools,
+    sessions=sessions,
+    context=context,
+    max_iterations=40,
+)
+```
+
+---
+
+## Session configuration
+
+`Session.get_history()` accepts a `max_messages` parameter that controls how much conversation history is sent to the LLM on each turn.
+
+```python
+def get_history(self, max_messages: int = 20) -> list[dict]:
+    return self.messages[-max_messages:]
+```
+
+The default is 20 messages (the last 10 user/assistant pairs). This value is hardcoded in the `AgentLoop._process_message()` call but can be changed by modifying the call site in `femtobot.py`.
+
+Larger values give the model more context but increase token usage and cost on every request.

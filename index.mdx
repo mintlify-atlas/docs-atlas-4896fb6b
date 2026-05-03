@@ -1,133 +1,56 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "Femtobot: conversational agent architecture in Python"
+description: "Femtobot is an educational Python demo of a layered conversational agent with async message bus, LLM tool calling, and session management."
 ---
 
-## Setting up
+Femtobot is a minimal, educational reference implementation of a conversational agent architecture in Python. It demonstrates how to structure an agent in clean, decoupled layers — a `Channel` for I/O, a `MessageBus` for async routing, an `AgentLoop` that calls an LLM and executes tools, and a `SessionManager` for conversation history. Use it as a starting point for building your own agent.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Understand what Femtobot is, how it's organized, and when to use it as a starting point.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install dependencies, set your API key, and run your first Femtobot session in minutes.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Architecture overview" icon="diagram-project" href="/architecture/overview">
+    Explore the layered design: Channel → MessageBus → AgentLoop → Tools and Memory.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Extending Femtobot" icon="puzzle-piece" href="/extending/adding-tools">
+    Add custom tools, new channels, or swap the LLM provider to fit your use case.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## How it works
 
-Everything you need to create world-class documentation.
+Femtobot separates concerns across seven components that communicate through an async queue. A user message enters via a `Channel`, travels through the `MessageBus`, and is processed by the `AgentLoop` — which calls the LLM, executes any tool calls, and publishes the response back.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+<Steps>
+  <Step title="Install dependencies">
+    Install the single runtime dependency — the OpenAI-compatible client used to call OpenRouter models.
 
-## Make your content agent ready
+    ```bash
+    pip install -r requirements.txt
+    ```
+  </Step>
+  <Step title="Set your API key">
+    Femtobot uses OpenRouter, which provides free-tier access to a wide range of models.
 
-Make your docs work for humans and AI agents alike.
+    ```bash
+    export OPENROUTER_API_KEY="sk-or-v1-..."
+    ```
+  </Step>
+  <Step title="Run the agent">
+    Start the CLI demo and chat directly from your terminal.
 
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
-  </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
-  </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
-  </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
-  </Card>
-</Columns>
+    ```bash
+    python femtobot.py
+    ```
+  </Step>
+  <Step title="Extend and experiment">
+    Add new tools, wire in a different channel (Telegram, HTTP), or swap the LLM provider by implementing the abstract interfaces.
+  </Step>
+</Steps>
 
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+  Femtobot is an educational reference, not a production system. It lacks persistence, security controls, and observability. See the [limitations page](/reference/limitations) before building anything beyond prototypes.
+</Note>

@@ -1,0 +1,75 @@
+---
+title: "Femtobot architecture: how the agent layers connect"
+description: "How Femtobot organizes a conversational agent into decoupled layers: Channel, MessageBus, AgentLoop, Tools, Sessions, and LLM Provider."
+---
+
+Femtobot uses a layered architecture where each concern is isolated and communicates through well-defined interfaces. Rather than coupling input handling, message routing, LLM calls, and tool execution into a single monolith, each responsibility lives in its own class. Layers interact only through the `MessageBus` queues or explicit method calls on well-typed objects, making the system easy to extend, test, and reason about.
+
+## System diagram
+
+```mermaid
+flowchart LR
+    User(["👤 Usuario"])
+
+    subgraph Canal["Canal (Channel)"]
+        CLI["CLIChannel"]
+    end
+
+    subgraph Bus["MessageBus"]
+        IQ[("📥 inbound\nqueue")]
+        OQ[("📤 outbound\nqueue")]
+    end
+
+    subgraph Agente["AgentLoop"]
+        CB["ContextBuilder"]
+        AL["🔁 Agent Loop"]
+    end
+
+    subgraph Soporte["Soporte"]
+        TR["ToolRegistry"]
+        SM["SessionManager"]
+        LLM["☁️ LLMProvider\n(OpenRouter)"]
+    end
+
+    User -->|"mensaje"| CLI
+    CLI -->|"publish_inbound"| IQ
+    IQ -->|"consume_inbound"| AL
+    AL --> CB
+    CB --> SM
+    AL -->|"chat()"| LLM
+    LLM -->|"tool_calls"| TR
+    TR -->|"resultados"| AL
+    AL -->|"publish_outbound"| OQ
+    OQ -->|"consume_outbound"| CLI
+    CLI -->|"respuesta"| User
+```
+
+## Layer responsibilities
+
+| Layer | Class(es) | Responsibility |
+|---|---|---|
+| **Canal** | `Channel`, `CLIChannel` | Interfaz de entrada/salida. Publica `InboundMessage` y consume `OutboundMessage`. |
+| **Bus de mensajes** | `MessageBus` | Cola central asíncrona que desacopla canales del agente. |
+| **Bucle del agente** | `AgentLoop` | Orquesta el flujo: contexto → LLM → tools → respuesta. |
+| **Constructor de contexto** | `ContextBuilder` | Ensambla el system prompt y el historial para cada llamada al LLM. |
+| **Herramientas** | `Tool`, `ToolRegistry` | Define y registra capacidades invocables por el LLM (ej.: `get_datetime`). |
+| **Sesiones** | `Session`, `SessionManager` | Almacena el historial de conversación por sesión en memoria. |
+| **Proveedor LLM** | `LLMProvider`, `OpenRouterProvider` | Adaptador para llamar a modelos de lenguaje vía OpenRouter/OpenAI. |
+
+## Key design decisions
+
+### Async producer/consumer
+
+The `MessageBus` holds two independent `asyncio.Queue` instances — one for inbound messages (channel → agent) and one for outbound messages (agent → channel). Channels call `publish_inbound()` to enqueue a user message and `consume_outbound()` to await the reply, while the `AgentLoop` does the reverse. Because both sides operate on async queues, a channel never needs to know anything about how the agent works, and adding a new channel (Telegram, Discord, HTTP webhook) requires only implementing `Channel.run()` without touching any agent code. The queue also acts as a natural backpressure point: if the agent is busy, inbound messages wait rather than spawning unbounded coroutines.
+
+### Tool calling loop
+
+When the LLM returns `tool_calls` instead of a plain text response, `AgentLoop._run_agent_loop()` executes each requested tool via `ToolRegistry.execute(name, args)`, appends the results to the message thread using `ContextBuilder.add_tool_results()`, and calls the LLM again with the updated context. This iteration continues until the model returns a text response with no further tool calls. To prevent runaway loops caused by a misbehaving model or a tool that always triggers another call, the loop is capped by `max_iterations` (default `10`). If the limit is reached without a final text response, the agent returns a fixed error message rather than looping indefinitely.
+
+### Provider abstraction
+
+`LLMProvider` is an abstract base class with a single method, `chat(messages, tools, system, max_tokens) -> LLMResponse`. The `AgentLoop` only ever calls this interface — it has no knowledge of HTTP clients, API key formats, or provider-specific message schemas. The concrete `OpenRouterProvider` translates the internal Anthropic-style tool schema to the OpenAI function-calling format and wraps the `AsyncOpenAI` client. Swapping providers (to a direct Anthropic client, OpenAI, a local Ollama server, or a mock for testing) requires only implementing the `chat()` method in a new class and passing it to `AgentLoop` at startup. The normalized `LLMResponse` dataclass (`content`, `tool_calls`) is the only contract both sides need to agree on.
+
+<Tip>
+  Because `LLMProvider` is abstract, you can create a deterministic mock provider for unit testing `AgentLoop` without making any real API calls.
+</Tip>

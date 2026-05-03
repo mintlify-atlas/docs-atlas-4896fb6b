@@ -1,0 +1,87 @@
+---
+title: "How a message flows through the Femtobot agent loop"
+description: "Step-by-step walkthrough of how a user message moves from CLIChannel through the MessageBus, AgentLoop, LLM, tools, and back to the user."
+---
+
+Every user interaction in Femtobot traces the same path through a fixed set of components. This page follows the life of a single message — from the moment the user presses Enter in the terminal to the moment the agent's reply is printed — passing through `CLIChannel`, `MessageBus`, `AgentLoop`, `SessionManager`, `ContextBuilder`, `LLMProvider`, `ToolRegistry`, and back again.
+
+## Sequence diagram
+
+```mermaid
+sequenceDiagram
+    actor Usuario
+    participant CLI as CLIChannel
+    participant Bus as MessageBus
+    participant Agent as AgentLoop
+    participant Session as SessionManager
+    participant LLM as LLMProvider
+    participant Tools as ToolRegistry
+
+    Usuario->>CLI: escribe mensaje
+    CLI->>Bus: publish_inbound(InboundMessage)
+    Bus->>Agent: consume_inbound()
+    Agent->>Session: get_or_create(session_key)
+    Session-->>Agent: Session (historial)
+    Agent->>LLM: chat(messages, tools, system)
+
+    alt LLM solicita herramienta
+        LLM-->>Agent: LLMResponse(tool_calls)
+        Agent->>Tools: execute(name, args)
+        Tools-->>Agent: resultado (str)
+        Agent->>LLM: chat(messages + tool_result)
+    end
+
+    LLM-->>Agent: LLMResponse(content)
+    Agent->>Session: save(session)
+    Agent->>Bus: publish_outbound(OutboundMessage)
+    Bus->>CLI: consume_outbound()
+    CLI->>Usuario: 🤖 respuesta
+```
+
+## Step-by-step breakdown
+
+<Steps>
+  <Step title="User input">
+    `CLIChannel.run()` awaits input from stdin using `loop.run_in_executor(None, input, "Tú: ")`, which delegates the blocking `input()` call to a thread pool so the asyncio event loop stays unblocked. Once the user submits a message, the channel wraps it in an `InboundMessage(content, channel="cli", chat_id="default", session_key="cli:default")` dataclass.
+  </Step>
+
+  <Step title="MessageBus inbound">
+    The channel calls `await bus.publish_inbound(msg)`, which places the `InboundMessage` onto the internal `asyncio.Queue[InboundMessage]`. At this point the channel immediately awaits `bus.consume_outbound()` to block until the agent's reply arrives, effectively pairing the request with its response.
+  </Step>
+
+  <Step title="AgentLoop dispatch">
+    `AgentLoop.run()` continuously awaits `bus.consume_inbound()` (with a one-second timeout to allow clean shutdown). When a message arrives, the loop fires `asyncio.create_task(self._dispatch(msg))`, handing the message to an independent coroutine without blocking the main `run()` loop from accepting the next message.
+  </Step>
+
+  <Step title="Session load">
+    `_dispatch()` calls `_process_message(msg)`, which immediately retrieves conversation state with `SessionManager.get_or_create(msg.session_key)`. If no session exists for the key (e.g. `"cli:default"`), a new `Session` is created with an empty `messages` list. The session object is a lightweight in-memory container; in production it would be backed by a database.
+  </Step>
+
+  <Step title="Context building">
+    `ContextBuilder.build_messages(history, current_message)` constructs the full message list for the LLM. It takes `session.get_history(max_messages=20)` — the last 20 role/content dicts from the session — and appends the new user message as `{"role": "user", "content": current_message}`. The resulting list is the complete conversation context the LLM will see.
+  </Step>
+
+  <Step title="LLM call">
+    `AgentLoop._run_agent_loop(messages)` first fetches the system prompt from `ContextBuilder.build_system_prompt()` and tool definitions from `ToolRegistry.get_definitions()`, then calls `await provider.chat(messages, tools, system, max_tokens)`. The `OpenRouterProvider` translates the Anthropic-style tool schema to OpenAI function format, injects the system prompt as a leading `{"role": "system"}` message, and sends the request to `https://openrouter.ai/api/v1` via `AsyncOpenAI`. The response is normalized into an `LLMResponse(content, tool_calls)` object before being returned.
+  </Step>
+
+  <Step title="Tool call loop">
+    If `response.has_tool_calls` is `True`, the agent appends the assistant's tool-call message to the thread via `ContextBuilder.add_assistant_with_tool_calls()`, then iterates over each requested tool: `await tools.execute(tc["name"], tc["input"])`. Each string result is appended to the thread as a `{"role": "tool"}` message via `ContextBuilder.add_tool_results()`. The loop then calls the LLM again with the updated thread. This cycle repeats until the LLM returns a plain text response or `max_iterations` (default `10`) is reached.
+  </Step>
+
+  <Step title="Session save">
+    Once a final text response is produced, `_process_message()` calls `session.add_user(msg.content)` and `session.add_assistant(final_content)` to append both sides of the exchange to the session history, then persists the session back with `SessionManager.save(session)`. Future messages from the same `session_key` will include this exchange in their context window.
+  </Step>
+
+  <Step title="Response">
+    `_process_message()` wraps the final text in an `OutboundMessage(content, channel, chat_id)` and returns it to `_dispatch()`, which calls `await bus.publish_outbound(response)`. The message lands in the outbound `asyncio.Queue`. Back in `CLIChannel.run()`, the awaiting `consume_outbound()` call unblocks and the channel prints `🤖 femtobot: {response.content}` to stdout.
+  </Step>
+</Steps>
+
+## Concurrency model
+
+`AgentLoop.run()` uses `asyncio.create_task(self._dispatch(msg))` each time it dequeues a message, rather than `await`ing `_dispatch()` directly. This means the main loop returns to waiting for the next inbound message immediately, without blocking on the current one. Multiple messages can therefore be dispatched concurrently: each `_dispatch` coroutine runs its own LLM call and tool execution independently. The asyncio event loop interleaves all of these coroutines cooperatively — whenever one awaits an I/O operation (a network call to the LLM, a tool execution, or a queue operation), another can make progress.
+
+<Note>
+  The current `CLIChannel` implementation issues one request at a time because it awaits `consume_outbound()` before reading the next line of input. True concurrent message handling requires a channel that separates the read and write paths — for example, a webhook or WebSocket channel.
+</Note>

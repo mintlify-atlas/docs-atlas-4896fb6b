@@ -1,0 +1,180 @@
+---
+title: "Connect Femtobot to Telegram, Discord, or webhooks"
+description: "Implement the Channel abstract class to add new I/O sources. Femtobot's MessageBus decouples channels from the agent so no agent code changes are needed."
+---
+
+Channels are the I/O boundary of the agent — they receive user input from a platform (a terminal, a chat app, a webhook), publish it to the `MessageBus` as an `InboundMessage`, and then consume `OutboundMessage` responses from the bus to deliver back to the user. The `AgentLoop` is completely agnostic to which channel is in use; it only ever reads from and writes to the bus. This decoupling means you can add any number of channels — Telegram, Discord, HTTP webhooks, SMS — without touching the agent logic.
+
+## The Channel interface
+
+Every channel must subclass the abstract base class `Channel`, which exposes a single method:
+
+```python
+from abc import ABC, abstractmethod
+
+class Channel(ABC):
+    @abstractmethod
+    async def run(self) -> None:
+        """Main loop for the channel to handle input/output."""
+        ...
+```
+
+The `run()` coroutine is expected to loop indefinitely, reading from its source and writing responses back to the user. It runs concurrently with `AgentLoop.run()` via `asyncio.gather()`.
+
+## How CLIChannel works
+
+`CLIChannel` is the built-in reference implementation. It reads from `stdin` using `loop.run_in_executor()` so that the blocking `input()` call does not stall the asyncio event loop. After publishing the user's message it awaits the response on the outbound queue before prompting for the next input.
+
+```python
+class CLIChannel(Channel):
+    def __init__(self, bus: MessageBus):
+        self.bus = bus
+
+    async def run(self) -> None:
+        print("╔══════════════════════════════════════╗")
+        print("║  🐈 femtobot — Demo Arquitectura    ║")
+        print("║  Escribe /stop para salir            ║")
+        print("╚══════════════════════════════════════╝\n")
+
+        while True:
+            # Non-blocking stdin read
+            loop = asyncio.get_event_loop()
+            user_input = await loop.run_in_executor(None, input, "Tú: ")
+
+            if not user_input.strip():
+                continue
+
+            await self.bus.publish_inbound(
+                InboundMessage(
+                    content=user_input,
+                    channel="cli",
+                    chat_id="default",
+                    session_key="cli:default",
+                )
+            )
+
+            response = await self.bus.consume_outbound()
+            print(f"\n🤖 femtobot: {response.content}\n")
+
+            if user_input.strip().lower() == "/stop":
+                break
+```
+
+`run_in_executor` is the standard asyncio pattern for wrapping synchronous, blocking calls. For network-based channels (Telegram, Discord) you would use their own async SDKs and would not need `run_in_executor`.
+
+<Note>
+  Each channel runs concurrently alongside the `AgentLoop` via `asyncio.gather()`. The `MessageBus` queues handle backpressure naturally.
+</Note>
+
+## Implementing a new channel
+
+<Steps>
+  <Step title="Subclass Channel">
+    Create a class that inherits from `Channel`.
+
+    ```python
+    class TelegramChannel(Channel):
+        ...
+    ```
+  </Step>
+  <Step title="Accept MessageBus in __init__">
+    Store the bus so your `run()` loop can publish and consume messages.
+
+    ```python
+    def __init__(self, bus: MessageBus):
+        self.bus = bus
+    ```
+  </Step>
+  <Step title="Publish inbound messages">
+    In `run()`, read from your source and wrap each user message in an `InboundMessage`, then call `await self.bus.publish_inbound(msg)`.
+
+    ```python
+    msg = InboundMessage(
+        content=user_text,
+        channel="telegram",
+        chat_id=str(chat_id),
+        session_key=f"telegram:{chat_id}",
+    )
+    await self.bus.publish_inbound(msg)
+    ```
+  </Step>
+  <Step title="Consume outbound messages">
+    After publishing, await the response from the bus.
+
+    ```python
+    response = await self.bus.consume_outbound()
+    ```
+  </Step>
+  <Step title="Deliver the response">
+    Send `response.content` back to the user on your platform.
+
+    ```python
+    await bot.send_message(chat_id=chat_id, text=response.content)
+    ```
+  </Step>
+  <Step title="Register the channel in main()">
+    Add your channel to the `asyncio.gather()` call alongside `agent.run()`.
+
+    ```python
+    channel = TelegramChannel(bus=bus)
+    await asyncio.gather(
+        agent.run(),
+        channel.run(),
+    )
+    ```
+  </Step>
+</Steps>
+
+## Example: TelegramChannel skeleton
+
+The following skeleton shows the structural pattern for a Telegram channel using a hypothetical async Telegram library. Fill in the platform-specific details for your target SDK.
+
+```python
+class TelegramChannel(Channel):
+    def __init__(self, bus: MessageBus, token: str):
+        self.bus = bus
+        self.token = token
+
+    async def run(self) -> None:
+        # Initialize your Telegram client here.
+        # bot = AsyncTelegramBot(token=self.token)
+
+        async def handle_update(update):
+            chat_id = update.message.chat.id
+            user_text = update.message.text
+
+            await self.bus.publish_inbound(
+                InboundMessage(
+                    content=user_text,
+                    channel="telegram",
+                    chat_id=str(chat_id),
+                    session_key=f"telegram:{chat_id}",
+                )
+            )
+
+            response = await self.bus.consume_outbound()
+            # await bot.send_message(chat_id=chat_id, text=response.content)
+
+        # Start polling or webhook listener here.
+        # await bot.start_polling(handle_update)
+```
+
+Note that `session_key` is set to `"telegram:{chat_id}"` so each Telegram conversation maintains its own independent history in the `SessionManager`, separate from any CLI or other channel sessions.
+
+## InboundMessage fields
+
+<ParamField path="body.content" type="string" required>
+  The text of the user's message to pass to the agent.
+</ParamField>
+
+<ParamField path="body.channel" type="string" default="cli">
+  A short identifier for the channel origin, such as `"cli"`, `"telegram"`, or `"discord"`. Used for routing and logging.
+</ParamField>
+
+<ParamField path="body.chat_id" type="string" default="default">
+  A platform-specific identifier for the conversation or user. For Telegram this is the numeric chat ID; for CLI it is `"default"`.
+</ParamField>
+
+<ParamField path="body.session_key" type="string" default="cli:default">
+  The key under which the `SessionManager` stores and retrieves the conversation history. Convention is `"{channel}:{chat_id}"`, for example `"telegram:123456789"`.
+</ParamField>
